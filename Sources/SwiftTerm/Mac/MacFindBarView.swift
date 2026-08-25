@@ -7,7 +7,12 @@
 import AppKit
 
 final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
-    static let statusWidth: CGFloat = 92
+    static let statusFont = NSFont.monospacedDigitSystemFont(
+        ofSize: NSFont.smallSystemFontSize, weight: .regular)
+    static let statusWidth = ceil(max(
+        ("999 of 999" as NSString).size(withAttributes: [.font: statusFont]).width,
+        ("No matches" as NSString).size(withAttributes: [.font: statusFont]).width
+    ))
     var onSearchChanged: ((String) -> Void)?
     var onFindNext: (() -> Void)?
     var onFindPrevious: (() -> Void)?
@@ -86,8 +91,7 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
         closeButton.action = #selector(closeTapped)
 
         statusLabel.textColor = .secondaryLabelColor
-        statusLabel.font = .monospacedDigitSystemFont(
-            ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        statusLabel.font = Self.statusFont
         statusLabel.alignment = .right
         statusLabel.setContentHuggingPriority(.required, for: .horizontal)
 

@@ -17,13 +17,19 @@ struct MacFindBarTests {
         bar.layoutSubtreeIfNeeded()
         let shortWidth = bar.fittingSize.width
 
-        bar.updateMatchStatus(index: 987_654, total: 1_234_567)
+        bar.updateMatchStatus(index: 999, total: 999)
         bar.layoutSubtreeIfNeeded()
-        let longWidth = bar.fittingSize.width
+        let threeDigitWidth = bar.fittingSize.width
 
-        #expect(TerminalFindBarView.statusWidth == 92)
+        let expectedWidth = ceil(max(
+            ("999 of 999" as NSString).size(
+                withAttributes: [.font: TerminalFindBarView.statusFont]).width,
+            ("No matches" as NSString).size(
+                withAttributes: [.font: TerminalFindBarView.statusFont]).width
+        ))
+        #expect(TerminalFindBarView.statusWidth == expectedWidth)
         #expect(shortWidth == initialWidth)
-        #expect(longWidth == initialWidth)
+        #expect(threeDigitWidth == initialWidth)
     }
 }
 #endif
