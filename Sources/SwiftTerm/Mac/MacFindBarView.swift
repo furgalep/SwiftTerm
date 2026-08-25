@@ -148,6 +148,11 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
         [searchField, previousButton, nextButton, closeButton]
     }
 
+    static func handlesTab(modifiers: NSEvent.ModifierFlags) -> Bool {
+        let modifiers = modifiers.intersection(.deviceIndependentFlagsMask)
+        return modifiers.intersection([.command, .control, .option]).isEmpty
+    }
+
     private func moveFocus(from control: NSControl?, backward: Bool) {
         guard let control, let window else { return }
         let controls = keyboardControls
@@ -210,10 +215,16 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.insertTab(_:)) {
+            guard Self.handlesTab(modifiers: NSApp.currentEvent?.modifierFlags ?? []) else {
+                return false
+            }
             moveFocus(from: searchField, backward: false)
             return true
         }
         if commandSelector == #selector(NSResponder.insertBacktab(_:)) {
+            guard Self.handlesTab(modifiers: NSApp.currentEvent?.modifierFlags ?? []) else {
+                return false
+            }
             moveFocus(from: searchField, backward: true)
             return true
         }
@@ -247,7 +258,7 @@ private final class FindBarButton: NSButton {
 
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if event.keyCode == 48 && modifiers.intersection([.command, .control, .option]).isEmpty {
+        if event.keyCode == 48 && TerminalFindBarView.handlesTab(modifiers: modifiers) {
             onTab?(modifiers.contains(.shift))
             return
         }

@@ -32,6 +32,16 @@ struct MacFindBarTests {
         #expect(threeDigitWidth == initialWidth)
     }
 
+    @Test("Modified Tab remains available to system and terminal shortcuts")
+    func modifiedTabIsNotClaimed() {
+        #expect(TerminalFindBarView.handlesTab(modifiers: []))
+        #expect(TerminalFindBarView.handlesTab(modifiers: .shift))
+        #expect(!TerminalFindBarView.handlesTab(modifiers: .option))
+        #expect(!TerminalFindBarView.handlesTab(modifiers: .control))
+        #expect(!TerminalFindBarView.handlesTab(modifiers: .command))
+        #expect(!TerminalFindBarView.handlesTab(modifiers: [.shift, .option]))
+    }
+
     @Test("Tab and Shift-Tab visit every find control and wrap")
     func tabOrderIncludesEveryControl() throws {
         let bar = TerminalFindBarView()
