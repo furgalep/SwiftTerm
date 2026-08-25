@@ -98,6 +98,7 @@ private let fontKeyNS = NSAttributedString.Key.font.rawValue as NSString
 private let foregroundKeyNS = NSAttributedString.Key.foregroundColor.rawValue as NSString
 private let backgroundKeyNS = NSAttributedString.Key.backgroundColor.rawValue as NSString
 private let selectionBackgroundKeyNS = NSAttributedString.Key.selectionBackgroundColor.rawValue as NSString
+private let searchBackgroundKeyNS = NSAttributedString.Key.searchMatchBackgroundColor.rawValue as NSString
 private let underlineStyleKeyNS = NSAttributedString.Key.underlineStyle.rawValue as NSString
 private let strikethroughStyleKeyNS = NSAttributedString.Key.strikethroughStyle.rawValue as NSString
 
@@ -396,7 +397,11 @@ extension TerminalView {
             
             // These used to be outside
             accessibility.invalidate ()
-            search.invalidate ()
+#if os(macOS)
+            scheduleFindRescan()
+#else
+            search.invalidate()
+#endif
             
             terminalDelegate?.sizeChanged (source: self, newCols: newCols, newRows: newRows)
            
@@ -1072,6 +1077,7 @@ extension TerminalView {
         var lastAttr: Attribute? = nil
         var lastHasUrl = false
         var lastIsSelected = false
+        var lastSearchHighlight: SearchService.HighlightKind?
         var lastBlinkHidden = false
 
         func flushPending() {
@@ -1122,20 +1128,33 @@ extension TerminalView {
             }
 
             let isSelected = isColumnSelected(selectionColumns, column: col, width: width)
+            let searchHighlight = search.highlightKind(row: row, column: col, width: width)
             let blinkHidden = !textBlinkVisible && attr.style.contains(.blink)
 
             // Flush batch when attributes change; the batch dictionary is only
             // rebuilt at these boundaries, so unchanged cells append without
             // copying it.
             if attr != lastAttr || hasUrl != lastHasUrl || isSelected != lastIsSelected
-                || blinkHidden != lastBlinkHidden
+                || searchHighlight != lastSearchHighlight || blinkHidden != lastBlinkHidden
                 || pendingAttrs == nil {
                 flushPending()
                 lastAttr = attr
                 lastHasUrl = hasUrl
                 lastIsSelected = isSelected
+                lastSearchHighlight = searchHighlight
                 lastBlinkHidden = blinkHidden
                 var batchAttributes = attributes
+                if let searchHighlight {
+#if os(macOS)
+                    batchAttributes[.searchMatchBackgroundColor] = searchHighlight == .current
+                        ? NSColor.systemOrange.withAlphaComponent(0.70)
+                        : NSColor.systemYellow.withAlphaComponent(0.30)
+#else
+                    batchAttributes[.searchMatchBackgroundColor] = searchHighlight == .current
+                        ? UIColor.systemOrange.withAlphaComponent(0.70)
+                        : UIColor.systemYellow.withAlphaComponent(0.30)
+#endif
+                }
                 if isSelected {
                     batchAttributes[.selectionBackgroundColor] = selectedTextBackgroundColor
                     batchAttributes[.foregroundColor] = selectedTextForegroundColor
@@ -1906,11 +1925,13 @@ extension TerminalView {
                         // Toll-free cast: no per-entry bridging.
                         let attrs = CTRunGetAttributes(run) as NSDictionary
                         let selectionBackground = attrs.object(forKey: selectionBackgroundKeyNS) as? TTColor
+                        let searchBackground = attrs.object(forKey: searchBackgroundKeyNS) as? TTColor
                         return PreparedRun(
                             run: run,
                             font: attrs.object(forKey: fontKeyNS) as? TTFont,
                             foregroundColor: attrs.object(forKey: foregroundKeyNS) as? TTColor,
                             backgroundColor: selectionBackground
+                                ?? searchBackground
                                 ?? attrs.object(forKey: backgroundKeyNS) as? TTColor,
                             hasDecorations: attrs.object(forKey: underlineStyleKeyNS) != nil
                                 || attrs.object(forKey: strikethroughStyleKeyNS) != nil,
@@ -2733,7 +2754,8 @@ extension TerminalView {
       
     func feedPrepare()
     {
-        search.invalidate()
+        // Search invalidation is dispatched after the feed, because AppKit draws
+        // search highlights on the main thread while `feed` may run elsewhere.
         // Preserve manual selection while output is streaming when mouse reporting is disabled.
         if allowMouseReporting {
             selection.active = false
@@ -2744,6 +2766,9 @@ extension TerminalView {
     func feedFinish ()
     {
         suspendDisplayUpdates ()
+#if os(macOS)
+        scheduleFindRescan()
+#endif
         if shouldDisplayImmediatelyAfterUserInput() {
             displayImmediately()
             return

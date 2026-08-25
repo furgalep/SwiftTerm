@@ -205,6 +205,10 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     private var findBar: TerminalFindBarView?
     private var findBarTerm: String = ""
     private var findBarOptions: SearchOptions = SearchOptions()
+    private var findRescanWorkItem: DispatchWorkItem?
+    var findBarHasActiveSearch: Bool {
+        findBar?.isHidden == false && !findBarTerm.isEmpty
+    }
     var debug: TerminalDebugView?
     var pendingDisplay: Bool = false
     var textBlinkVisible = true
@@ -2403,12 +2407,16 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             return
         }
         updateFindPasteboard(term)
-        let options = findBar?.options ?? SearchOptions()
+        let options = SearchOptions(
+            caseSensitive: term.rangeOfCharacter(from: .uppercaseLetters) != nil,
+            regex: false,
+            wholeWord: false)
         if next {
             _ = findNext(term, options: options)
         } else {
             _ = findPrevious(term, options: options)
         }
+        updateFindStatus(term: term, options: options)
     }
 
     private func setFindPasteboardFromSelection() {
@@ -2479,18 +2487,26 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
 
     private func hideFindBar() {
+        findRescanWorkItem?.cancel()
+        findRescanWorkItem = nil
         findBar?.isHidden = true
+        clearSearch()
         window?.makeFirstResponder(self)
     }
 
     private func handleFindBarSearchChanged(_ term: String) {
         findBarTerm = term
+        findBarOptions = findBar?.options ?? SearchOptions()
         if term.isEmpty {
             clearSearch()
+            findBar?.updateMatchStatus(index: 0, total: 0)
             return
         }
         updateFindPasteboard(term)
-        _ = findNext(term, options: findBarOptions)
+        let summary = search.updateHighlights(term: term, options: findBarOptions, selectFirst: true)
+        if let row = search.lastResult?.row { scrollToReveal(row: row) }
+        findBar?.updateMatchStatus(index: summary.index, total: summary.total)
+        redrawSearchHighlights()
     }
 
     private func handleFindBarOptionsChanged(_ options: SearchOptions) {
@@ -2498,6 +2514,47 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         if !findBarTerm.isEmpty {
             _ = findNext(findBarTerm, options: options)
         }
+    }
+
+    private func updateFindStatus(term: String, options: SearchOptions) {
+        let summary = searchMatchSummary(term, options: options)
+        findBar?.updateMatchStatus(index: summary.index, total: summary.total)
+    }
+
+    func scheduleFindRescan() {
+        // `feed` is allowed off the main thread. Keep all find-bar and AppKit
+        // state confined to the main queue, but clear stale coordinates before
+        // an immediate main-thread frame can render them.
+        if Thread.isMainThread {
+            enqueueFindRescan()
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.enqueueFindRescan() }
+        }
+    }
+
+    private func enqueueFindRescan() {
+        guard findBarHasActiveSearch else {
+            search.invalidate()
+            return
+        }
+        search.invalidate(preservingSearchState: true)
+        search.clearHighlightsPreservingCurrentResult()
+        redrawSearchHighlights()
+        // Throttle rather than repeatedly postponing: a continuous output
+        // stream still gets a fresh snapshot at least every 120 ms.
+        guard findRescanWorkItem == nil else { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.findRescanWorkItem = nil
+            guard self.findBarHasActiveSearch else { return }
+            let summary = self.search.updateHighlights(term: self.findBarTerm,
+                                                       options: self.findBarOptions,
+                                                       selectFirst: false)
+            self.findBar?.updateMatchStatus(index: summary.index, total: summary.total)
+            self.redrawSearchHighlights()
+        }
+        findRescanWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: item)
     }
     
     open func selectionChanged(source: Terminal) {

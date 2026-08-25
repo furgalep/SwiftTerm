@@ -1,5 +1,8 @@
 import Foundation
 import Testing
+#if os(macOS)
+import AppKit
+#endif
 
 @testable import SwiftTerm
 
@@ -316,4 +319,88 @@ final class SearchTests {
         _ = service.findNext(term: "")
         #expect(service.lastResult == nil)
     }
+
+    @Test func testSearchHighlightsTrackAllMatchesAndCurrentIndependently() {
+        let terminal = makeTerminal(cols: 20, rows: 2)
+        let service = SearchService(terminal: terminal)
+        terminal.feed(text: "one ONE one")
+
+        var summary = service.updateHighlights(
+            term: "one", options: SearchOptions(caseSensitive: false), selectFirst: true)
+        #expect(summary.index == 1)
+        #expect(summary.total == 3)
+        #expect(service.highlightKind(row: 0, column: 0, width: 1) == .current)
+        #expect(service.highlightKind(row: 0, column: 4, width: 1) == .match)
+
+        _ = service.findNext(term: "one", options: SearchOptions(caseSensitive: false))
+        summary = service.updateHighlights(
+            term: "one", options: SearchOptions(caseSensitive: false), selectFirst: false)
+        #expect(summary.index == 2)
+        #expect(service.highlightKind(row: 0, column: 4, width: 1) == .current)
+        #expect(service.highlightKind(row: 0, column: 0, width: 1) == .match)
+    }
+
+    @Test func testSearchHighlightsAndCountAreNotLimitedToOneThousand() {
+        let terminal = makeTerminal(cols: 80, rows: 40)
+        let service = SearchService(terminal: terminal)
+        terminal.feed(text: String(repeating: "x ", count: 1_101))
+
+        let summary = service.updateHighlights(
+            term: "x", options: SearchOptions(), selectFirst: true)
+        #expect(summary.total == 1_101)
+        #expect(service.highlightedResults.count == 1_101)
+
+        for _ in 0..<1_000 {
+            _ = service.findNext(term: "x")
+        }
+        #expect(service.matchSummary(term: "x", options: SearchOptions()).index == 1_001)
+    }
+
+#if os(macOS)
+    @Test @MainActor func testViewSearchPreservesSelectionAndDirtiesMetalRows() {
+        let view = TerminalView(frame: CGRect(x: 0, y: 0, width: 640, height: 320))
+        view.feed(text: "needle and selected")
+        view.selection.setSelection(
+            start: Position(col: 11, row: 0), end: Position(col: 19, row: 0))
+        let selected = view.selection.getSelectedText()
+
+        view.metalDirtyRange = nil
+        #expect(view.findNext("needle"))
+        #expect(view.metalDirtyRange != nil)
+        #expect(view.selection.getSelectedText() == selected)
+
+        view.clearSearch()
+        #expect(view.selection.getSelectedText() == selected)
+    }
+#endif
+
+    @Test func testOutputInvalidationPreservesCurrentResultForRescan() {
+        let terminal = makeTerminal(cols: 20, rows: 2)
+        let service = SearchService(terminal: terminal)
+        terminal.feed(text: "one one")
+
+        _ = service.updateHighlights(term: "one", options: SearchOptions(), selectFirst: true)
+        _ = service.findNext(term: "one")
+        #expect(service.lastResult?.col == 4)
+
+        service.invalidate(preservingSearchState: true)
+        let summary = service.updateHighlights(
+            term: "one", options: SearchOptions(), selectFirst: false)
+        #expect(summary.index == 2)
+        #expect(service.highlightKind(row: 0, column: 4, width: 1) == .current)
+    }
+
+    @Test func testSearchHighlightSpansWrappedRows() {
+        let terminal = makeTerminal(cols: 5, rows: 2)
+        let service = SearchService(terminal: terminal)
+        terminal.feed(text: "abcdXYZ")
+
+        let summary = service.updateHighlights(term: "dXYZ", options: SearchOptions(), selectFirst: true)
+        #expect(summary.total == 1)
+        #expect(service.highlightKind(row: 0, column: 3, width: 1) == .current)
+        #expect(service.highlightKind(row: 1, column: 0, width: 1) == .current)
+        #expect(service.highlightKind(row: 1, column: 1, width: 1) == .current)
+        #expect(service.highlightKind(row: 1, column: 3, width: 1) == nil)
+    }
+
 }

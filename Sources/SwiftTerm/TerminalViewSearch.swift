@@ -9,7 +9,7 @@
 import Foundation
 
 extension TerminalView {
-    /// Finds the next match for `term`, selects it, and optionally scrolls it into view.
+    /// Finds and highlights the next match for `term`, and optionally scrolls it into view.
     /// - Parameters:
     ///   - term: The search term.
     ///   - options: Search options (case sensitivity, regex, whole word).
@@ -17,20 +17,21 @@ extension TerminalView {
     /// - Returns: `true` if a match was found.
     @discardableResult
     public func findNext (_ term: String, options: SearchOptions = SearchOptions(), scrollToResult: Bool = true) -> Bool {
-        guard let search = search, let selection = selection else {
+        guard let search = search else {
             return false
         }
 
-        search.updateLastSelection(currentSearchSelection(selection))
         if let result = search.findNext(term: term, options: options) {
-            return applySearchResult(result, selection: selection, scrollToResult: scrollToResult)
+            _ = search.updateHighlights(term: term, options: options, selectFirst: false)
+            return applySearchResult(result, scrollToResult: scrollToResult)
         }
 
-        selection.selectNone()
+        _ = search.updateHighlights(term: term, options: options, selectFirst: false)
+        redrawSearchHighlights()
         return false
     }
 
-    /// Finds the previous match for `term`, selects it, and optionally scrolls it into view.
+    /// Finds and highlights the previous match for `term`, and optionally scrolls it into view.
     /// - Parameters:
     ///   - term: The search term.
     ///   - options: Search options (case sensitivity, regex, whole word).
@@ -38,26 +39,30 @@ extension TerminalView {
     /// - Returns: `true` if a match was found.
     @discardableResult
     public func findPrevious (_ term: String, options: SearchOptions = SearchOptions(), scrollToResult: Bool = true) -> Bool {
-        guard let search = search, let selection = selection else {
+        guard let search = search else {
             return false
         }
 
-        search.updateLastSelection(currentSearchSelection(selection))
         if let result = search.findPrevious(term: term, options: options) {
-            return applySearchResult(result, selection: selection, scrollToResult: scrollToResult)
+            _ = search.updateHighlights(term: term, options: options, selectFirst: false)
+            return applySearchResult(result, scrollToResult: scrollToResult)
         }
 
-        selection.selectNone()
+        _ = search.updateHighlights(term: term, options: options, selectFirst: false)
+        redrawSearchHighlights()
         return false
     }
 
 
     /// Position of the current match among all matches for `term`: a 1-based
-    /// `index` (0 when there is no current match) and the `total` match count
-    /// (capped at `limit`). Drives a "2/14" style counter in a search UI.
-    public func searchMatchSummary (_ term: String, options: SearchOptions = SearchOptions(), limit: Int = 1000) -> (index: Int, total: Int) {
+    /// `index` (0 when there is no current match) and the `total` match count.
+    /// Drives a "2/14" style counter in a search UI.
+    public func searchMatchSummary (_ term: String, options: SearchOptions = SearchOptions(), limit: Int = Int.max) -> (index: Int, total: Int) {
         guard let search = search else {
             return (0, 0)
+        }
+        if limit == Int.max {
+            return search.matchSummary(term: term, options: options)
         }
         let all = search.findAll(term: term, options: options, limit: limit)
         guard let last = search.lastResult,
@@ -67,37 +72,34 @@ extension TerminalView {
         return (i + 1, all.count)
     }
 
-    /// Clears the current search state and selection.
+    /// Clears the current search state and highlights without changing user selection.
     public func clearSearch () {
         search?.reset()
-        selection?.selectNone()
+        redrawSearchHighlights()
     }
 
-    private func applySearchResult (_ result: SearchResult, selection: SelectionService, scrollToResult: Bool) -> Bool {
-        let range = search?.selectionRange(for: result) ?? (start: Position(col: result.col, row: result.row),
-                                                           end: Position(col: result.col, row: result.row))
-        selection.setSelection(start: range.start, end: range.end)
-        if scrollToResult {
-            scrollToReveal(row: result.row)
-        }
+    private func applySearchResult (_ result: SearchResult, scrollToResult: Bool) -> Bool {
+        if scrollToResult { scrollToReveal(row: result.row) }
+        redrawSearchHighlights()
         return true
     }
 
-    private func currentSearchSelection (_ selection: SelectionService) -> SearchSelection? {
-        guard selection.active else {
-            return nil
+    func redrawSearchHighlights () {
+#if os(macOS)
+        needsDisplay = true
+        let buffer = terminal.displayBuffer
+        if !buffer.lines.isEmpty {
+            let first = buffer.yDisp
+            let last = min(buffer.lines.count - 1, first + buffer.rows - 1)
+            if first <= last { metalDirtyRange = first...last }
         }
-        let start = selection.start
-        let end = selection.end
-        switch Position.compare(start, end) {
-        case .before, .equal:
-            return SearchSelection(start: start, end: end)
-        case .after:
-            return SearchSelection(start: end, end: start)
-        }
+        requestMetalDisplay()
+#else
+        setNeedsDisplay(bounds)
+#endif
     }
 
-    private func scrollToReveal (row: Int) {
+    func scrollToReveal (row: Int) {
         let displayBuffer = terminal.displayBuffer
         let rows = displayBuffer.rows
         guard rows > 0 else {

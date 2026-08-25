@@ -17,6 +17,7 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
     private let previousButton = NSButton()
     private let nextButton = NSButton()
     private let closeButton = NSButton()
+    private let statusLabel = NSTextField(labelWithString: "")
     private let caseSensitiveButton = NSButton(checkboxWithTitle: "Aa", target: nil, action: nil)
     private let regexButton = NSButton(checkboxWithTitle: ".*", target: nil, action: nil)
     private let wholeWordButton = NSButton(checkboxWithTitle: "Word", target: nil, action: nil)
@@ -28,9 +29,9 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
 
     var options: SearchOptions {
         SearchOptions(
-            caseSensitive: caseSensitiveButton.state == .on,
-            regex: regexButton.state == .on,
-            wholeWord: wholeWordButton.state == .on
+            caseSensitive: searchText.rangeOfCharacter(from: .uppercaseLetters) != nil,
+            regex: false,
+            wholeWord: false
         )
     }
 
@@ -46,6 +47,12 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
 
     func focus() {
         window?.makeFirstResponder(searchField)
+    }
+
+    func updateMatchStatus(index: Int, total: Int) {
+        statusLabel.stringValue = total == 0 ? "No matches" : "\(index) of \(total)"
+        previousButton.isEnabled = total > 0
+        nextButton.isEnabled = total > 0
     }
 
     private func setup() {
@@ -77,6 +84,10 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
         closeButton.target = self
         closeButton.action = #selector(closeTapped)
 
+        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.alignment = .right
+        statusLabel.setContentHuggingPriority(.required, for: .horizontal)
+
         configureOptionButton(caseSensitiveButton, tooltip: "Case Sensitive")
         configureOptionButton(regexButton, tooltip: "Regex")
         configureOptionButton(wholeWordButton, tooltip: "Whole Word")
@@ -85,9 +96,7 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
             searchField,
             previousButton,
             nextButton,
-            caseSensitiveButton,
-            regexButton,
-            wholeWordButton,
+            statusLabel,
             closeButton
         ])
         stack.orientation = .horizontal
@@ -158,7 +167,20 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
             return true
         }
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-            searchFieldAction()
+            if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                onFindPrevious?()
+            } else {
+                onFindNext?()
+            }
+            return true
+        }
+        if commandSelector == #selector(NSResponder.moveDown(_:)) {
+            onFindNext?()
+            return true
+        }
+        if commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:))
+            || commandSelector == #selector(NSResponder.moveUp(_:)) {
+            onFindPrevious?()
             return true
         }
         return false

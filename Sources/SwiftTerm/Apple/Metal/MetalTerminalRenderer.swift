@@ -1143,6 +1143,8 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
                 var backgroundColor: TTColor?
                 if runAttributes.keys.contains(.selectionBackgroundColor) {
                     backgroundColor = runAttributes[.selectionBackgroundColor] as? TTColor
+                } else if runAttributes.keys.contains(.searchMatchBackgroundColor) {
+                    backgroundColor = runAttributes[.searchMatchBackgroundColor] as? TTColor
                 } else if runAttributes.keys.contains(.backgroundColor) {
                     backgroundColor = runAttributes[.backgroundColor] as? TTColor
                 }

@@ -8,10 +8,6 @@
 import Foundation
 
 final class SearchService {
-    private enum Constants {
-        static let defaultHighlightLimit = 1000
-    }
-
     private let terminal: Terminal
     private let state = SearchState()
     private let lineCache: SearchLineCache
@@ -19,6 +15,13 @@ final class SearchService {
     private var lastSelection: SearchSelection?
 
     private(set) var lastResult: SearchResult?
+    private(set) var highlightedResults: [SearchResult] = []
+    private var highlightedResultsByRow: [Int: [SearchResult]] = [:]
+    private var highlightedResultIndices: [Int: Int] = [:]
+    private var highlightedTerm: String?
+    private var highlightedOptions: SearchOptions?
+
+    enum HighlightKind { case match, current }
 
     init (terminal: Terminal) {
         self.terminal = terminal
@@ -32,10 +35,19 @@ final class SearchService {
      * The cache should be invalidated when either the content of the buffer or the buffer dimensions change
      * because the snapshot has direct mappings to buffer line and locations.
     */
-    func invalidate () {
+    func invalidate (preservingSearchState: Bool = false) {
         lineCache.invalidate()
+        // Feeding may happen off the main thread while rendering consumes the
+        // current highlight snapshot. Leave that snapshot intact until the
+        // debounced main-thread rescan replaces it.
+        guard !preservingSearchState else { return }
+        highlightedResults = []
+        highlightedResultsByRow = [:]
+        highlightedResultIndices = [:]
         lastResult = nil
         lastSelection = nil
+        highlightedTerm = nil
+        highlightedOptions = nil
     }
 
     func reset () {
@@ -43,6 +55,11 @@ final class SearchService {
         state.reset()
         lastResult = nil
         lastSelection = nil
+        highlightedResults = []
+        highlightedResultsByRow = [:]
+        highlightedResultIndices = [:]
+        highlightedTerm = nil
+        highlightedOptions = nil
     }
 
     func updateLastSelection (_ selection: SearchSelection?) {
@@ -59,6 +76,16 @@ final class SearchService {
         }
 
         state.lastSearchOptions = options
+        if highlightedTerm == term, highlightedOptions == options, !highlightedResults.isEmpty {
+            let current = lastResult.flatMap { current in
+                highlightedResults.firstIndex { $0.row == current.row && $0.col == current.col }
+            } ?? -1
+            let result = highlightedResults[(current + 1) % highlightedResults.count]
+            state.cachedSearchTerm = term
+            lastResult = result
+            lastSelection = selection(for: result)
+            return result
+        }
         let result = engine.findNextWithSelection(term: term, searchOptions: options, cachedSearchTerm: state.cachedSearchTerm, previousSelection: lastSelection)
         state.cachedSearchTerm = term
 
@@ -77,6 +104,16 @@ final class SearchService {
         }
 
         state.lastSearchOptions = options
+        if highlightedTerm == term, highlightedOptions == options, !highlightedResults.isEmpty {
+            let current = lastResult.flatMap { current in
+                highlightedResults.firstIndex { $0.row == current.row && $0.col == current.col }
+            } ?? 0
+            let result = highlightedResults[(current - 1 + highlightedResults.count) % highlightedResults.count]
+            state.cachedSearchTerm = term
+            lastResult = result
+            lastSelection = selection(for: result)
+            return result
+        }
         let result = engine.findPreviousWithSelection(term: term, searchOptions: options, cachedSearchTerm: state.cachedSearchTerm, previousSelection: lastSelection)
         state.cachedSearchTerm = term
 
@@ -85,7 +122,7 @@ final class SearchService {
         return result
     }
 
-    func findAll (term: String, options: SearchOptions = SearchOptions(), limit: Int = Constants.defaultHighlightLimit) -> [SearchResult] {
+    func findAll (term: String, options: SearchOptions = SearchOptions(), limit: Int = Int.max) -> [SearchResult] {
         guard state.isValidSearchTerm(term) else {
             return []
         }
@@ -135,4 +172,86 @@ final class SearchService {
         let newCol = linearEnd % cols
         return Position(col: newCol, row: newRow)
     }
+
+    /// Drops render ranges whose buffer coordinates may be stale while retaining
+    /// the current result as the anchor for the next scan.
+    func clearHighlightsPreservingCurrentResult() {
+        highlightedResults = []
+        highlightedResultsByRow = [:]
+        highlightedResultIndices = [:]
+    }
+
+    func matchSummary(term: String, options: SearchOptions) -> (index: Int, total: Int) {
+        guard highlightedTerm == term, highlightedOptions == options else {
+            let all = findAll(term: term, options: options)
+            guard let current = lastResult,
+                  let index = all.firstIndex(where: { $0.row == current.row && $0.col == current.col }) else {
+                return (0, all.count)
+            }
+            return (index + 1, all.count)
+        }
+        guard let current = lastResult,
+              let index = highlightedResultIndices[linearPosition(of: current)] else {
+            return (0, highlightedResults.count)
+        }
+        return (index + 1, highlightedResults.count)
+    }
+
+    /// Rebuilds the independent render highlights without touching user selection.
+    @discardableResult
+    func updateHighlights(term: String, options: SearchOptions, selectFirst: Bool) -> (index: Int, total: Int) {
+        highlightedResults = findAll(term: term, options: options)
+        rebuildHighlightIndex()
+        highlightedTerm = term
+        highlightedOptions = options
+        if selectFirst {
+            lastResult = highlightedResults.first
+            lastSelection = lastResult.map { selection(for: $0) }
+        } else if lastResult == nil
+                    || !highlightedResults.contains(where: { $0.row == lastResult?.row && $0.col == lastResult?.col }) {
+            lastResult = highlightedResults.first
+            lastSelection = lastResult.map { selection(for: $0) }
+        }
+        guard let current = lastResult,
+              let index = highlightedResultIndices[linearPosition(of: current)] else {
+            return (0, highlightedResults.count)
+        }
+        return (index + 1, highlightedResults.count)
+    }
+
+    func highlightKind(row: Int, column: Int, width: Int) -> HighlightKind? {
+        let cols = max(terminal.cols, 1)
+        let cellStart = row * cols + column
+        let cellEnd = cellStart + max(width, 1)
+        for result in highlightedResultsByRow[row] ?? [] {
+            let resultStart = linearPosition(of: result)
+            let resultEnd = resultStart + max(result.size, 1)
+            if cellStart < resultEnd && cellEnd > resultStart {
+                if let current = lastResult, current.row == result.row && current.col == result.col {
+                    return .current
+                }
+                return .match
+            }
+        }
+        return nil
+    }
+
+    private func rebuildHighlightIndex() {
+        highlightedResultsByRow = [:]
+        highlightedResultIndices = [:]
+        let cols = max(terminal.cols, 1)
+        for (index, result) in highlightedResults.enumerated() {
+            let start = linearPosition(of: result)
+            let end = start + max(result.size, 1) - 1
+            highlightedResultIndices[start] = index
+            for row in (start / cols)...(end / cols) {
+                highlightedResultsByRow[row, default: []].append(result)
+            }
+        }
+    }
+
+    private func linearPosition(of result: SearchResult) -> Int {
+        result.row * max(terminal.cols, 1) + result.col
+    }
+
 }
