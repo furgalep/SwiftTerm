@@ -150,17 +150,16 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
 
     private func moveFocus(from control: NSControl?, backward: Bool) {
         guard let control, let window else { return }
-        let available = keyboardControls.filter { $0.isEnabled && !$0.isHiddenOrHasHiddenAncestor }
-        guard !available.isEmpty else { return }
-        let index = available.firstIndex(where: { $0 === control })
-        let target: NSControl
-        if backward {
-            target = index.map { available[($0 - 1 + available.count) % available.count] }
-                ?? available.last!
-        } else {
-            target = index.map { available[($0 + 1) % available.count] } ?? available[0]
+        let controls = keyboardControls
+        guard let index = controls.firstIndex(where: { $0 === control }) else { return }
+        for distance in 1...controls.count {
+            let offset = backward ? -distance : distance
+            let candidate = controls[(index + offset + controls.count) % controls.count]
+            if candidate.isEnabled && !candidate.isHiddenOrHasHiddenAncestor {
+                window.makeFirstResponder(candidate)
+                return
+            }
         }
-        window.makeFirstResponder(target)
     }
 
     private func configureButton(_ button: NSButton, symbol: String, tooltip: String) {
@@ -247,8 +246,9 @@ private final class FindBarButton: NSButton {
     var onTab: ((Bool) -> Void)?
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 48 {
-            onTab?(event.modifierFlags.contains(.shift))
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if event.keyCode == 48 && modifiers.intersection([.command, .control, .option]).isEmpty {
+            onTab?(modifiers.contains(.shift))
             return
         }
         super.keyDown(with: event)
