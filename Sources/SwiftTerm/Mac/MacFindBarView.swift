@@ -20,9 +20,9 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
     var onOptionsChanged: ((SearchOptions) -> Void)?
 
     private let searchField = NSSearchField()
-    private let previousButton = NSButton()
-    private let nextButton = NSButton()
-    private let closeButton = NSButton()
+    private let previousButton = FindBarButton()
+    private let nextButton = FindBarButton()
+    private let closeButton = FindBarButton()
     private let statusLabel = NSTextField(labelWithString: "")
     private let caseSensitiveButton = NSButton(checkboxWithTitle: "Aa", target: nil, action: nil)
     private let regexButton = NSButton(checkboxWithTitle: ".*", target: nil, action: nil)
@@ -90,6 +90,26 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
         closeButton.target = self
         closeButton.action = #selector(closeTapped)
 
+        // Keep keyboard navigation deterministic even when macOS Full Keyboard
+        // Access is disabled. AppKit may recalculate a containing window's key
+        // loop, so each button handles Tab directly as well as exposing links.
+        let controls = [searchField, previousButton, nextButton, closeButton] as [NSControl]
+        for control in controls { control.refusesFirstResponder = false }
+        for (control, next) in zip(
+            controls, controls.dropFirst() + controls.prefix(1))
+        {
+            control.nextKeyView = next
+        }
+        previousButton.onTab = { [weak self] backward in
+            self?.moveFocus(from: self?.previousButton, backward: backward)
+        }
+        nextButton.onTab = { [weak self] backward in
+            self?.moveFocus(from: self?.nextButton, backward: backward)
+        }
+        closeButton.onTab = { [weak self] backward in
+            self?.moveFocus(from: self?.closeButton, backward: backward)
+        }
+
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.font = Self.statusFont
         statusLabel.alignment = .right
@@ -122,6 +142,25 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
             // A changing count must not resize the bar or move its search field.
             statusLabel.widthAnchor.constraint(equalToConstant: Self.statusWidth)
         ])
+    }
+
+    var keyboardControls: [NSControl] {
+        [searchField, previousButton, nextButton, closeButton]
+    }
+
+    private func moveFocus(from control: NSControl?, backward: Bool) {
+        guard let control, let window else { return }
+        let available = keyboardControls.filter { $0.isEnabled && !$0.isHiddenOrHasHiddenAncestor }
+        guard !available.isEmpty else { return }
+        let index = available.firstIndex(where: { $0 === control })
+        let target: NSControl
+        if backward {
+            target = index.map { available[($0 - 1 + available.count) % available.count] }
+                ?? available.last!
+        } else {
+            target = index.map { available[($0 + 1) % available.count] } ?? available[0]
+        }
+        window.makeFirstResponder(target)
     }
 
     private func configureButton(_ button: NSButton, symbol: String, tooltip: String) {
@@ -171,6 +210,14 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertTab(_:)) {
+            moveFocus(from: searchField, backward: false)
+            return true
+        }
+        if commandSelector == #selector(NSResponder.insertBacktab(_:)) {
+            moveFocus(from: searchField, backward: true)
+            return true
+        }
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
             onClose?()
             return true
@@ -193,6 +240,18 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
             return true
         }
         return false
+    }
+}
+
+private final class FindBarButton: NSButton {
+    var onTab: ((Bool) -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 48 {
+            onTab?(event.modifierFlags.contains(.shift))
+            return
+        }
+        super.keyDown(with: event)
     }
 }
 #endif
