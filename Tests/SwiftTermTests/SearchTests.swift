@@ -384,6 +384,11 @@ final class SearchTests {
         #expect(service.lastResult?.col == 4)
 
         service.invalidate(preservingSearchState: true)
+        // Output-triggered rescans replace the snapshot atomically. The old
+        // render ranges remain visible while the throttled scan is pending.
+        #expect(service.highlightKind(row: 0, column: 0, width: 1) == .match)
+        #expect(service.highlightKind(row: 0, column: 4, width: 1) == .current)
+
         let summary = service.updateHighlights(
             term: "one", options: SearchOptions(), selectFirst: false)
         #expect(summary.index == 2)

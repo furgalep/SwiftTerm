@@ -173,14 +173,6 @@ final class SearchService {
         return Position(col: newCol, row: newRow)
     }
 
-    /// Drops render ranges whose buffer coordinates may be stale while retaining
-    /// the current result as the anchor for the next scan.
-    func clearHighlightsPreservingCurrentResult() {
-        highlightedResults = []
-        highlightedResultsByRow = [:]
-        highlightedResultIndices = [:]
-    }
-
     func matchSummary(term: String, options: SearchOptions) -> (index: Int, total: Int) {
         guard highlightedTerm == term, highlightedOptions == options else {
             let all = findAll(term: term, options: options)

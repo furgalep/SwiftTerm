@@ -2537,9 +2537,10 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             search.invalidate()
             return
         }
+        // Keep the current render snapshot visible until the throttled scan has
+        // built its replacement. Clearing it here makes highlights blink off for
+        // every output burst (for example, an animated prompt spinner).
         search.invalidate(preservingSearchState: true)
-        search.clearHighlightsPreservingCurrentResult()
-        redrawSearchHighlights()
         // Throttle rather than repeatedly postponing: a continuous output
         // stream still gets a fresh snapshot at least every 120 ms.
         guard findRescanWorkItem == nil else { return }
