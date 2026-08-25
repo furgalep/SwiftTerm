@@ -7,6 +7,7 @@
 import AppKit
 
 final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
+    static let statusWidth: CGFloat = 92
     var onSearchChanged: ((String) -> Void)?
     var onFindNext: (() -> Void)?
     var onFindPrevious: (() -> Void)?
@@ -85,6 +86,8 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
         closeButton.action = #selector(closeTapped)
 
         statusLabel.textColor = .secondaryLabelColor
+        statusLabel.font = .monospacedDigitSystemFont(
+            ofSize: NSFont.smallSystemFontSize, weight: .regular)
         statusLabel.alignment = .right
         statusLabel.setContentHuggingPriority(.required, for: .horizontal)
 
@@ -111,7 +114,9 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
-            searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: 200)
+            searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
+            // A changing count must not resize the bar or move its search field.
+            statusLabel.widthAnchor.constraint(equalToConstant: Self.statusWidth)
         ])
     }
 
