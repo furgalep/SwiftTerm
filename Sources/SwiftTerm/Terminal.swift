@@ -7406,6 +7406,14 @@ open class Terminal {
         let lastChar: Character
     }
 
+    /// Maximum rows inspected by one implicit-link lookup.
+    ///
+    /// A program can emit an arbitrarily long logical line. Link lookup runs from
+    /// mouse events, so scanning and regex-matching all retained rows would block
+    /// the UI in only the terminal containing that line. Decline implicit detection
+    /// for an oversized group; explicit OSC 8 links remain unaffected.
+    private static let maximumImplicitLinkRows = 8
+
     // Ghostty-style URL/path pattern adapted for ICU regex.
     // Oniguruma uses a variable-length lookbehind in one branch; we keep
     // compatibility by applying an equivalent post-match suppression rule.
@@ -7505,15 +7513,21 @@ open class Terminal {
         }
 
         var startRow = targetRow
+        var groupRowCount = 1
         while startRow > 0 && buffer.lines[startRow].isWrapped {
+            guard groupRowCount < Self.maximumImplicitLinkRows else { return nil }
             startRow -= 1
+            groupRowCount += 1
         }
         var endRow = targetRow
         while endRow + 1 < buffer.lines.count && buffer.lines[endRow + 1].isWrapped {
+            guard groupRowCount < Self.maximumImplicitLinkRows else { return nil }
             endRow += 1
+            groupRowCount += 1
         }
         if startRow == targetRow && endRow == targetRow,
-           let (heuristicStart, heuristicEnd) = heuristicImplicitGroup(around: targetRow, in: buffer)
+           let (heuristicStart, heuristicEnd) = heuristicImplicitGroup(
+               around: targetRow, in: buffer, maximumRows: Self.maximumImplicitLinkRows)
         {
             startRow = heuristicStart
             endRow = heuristicEnd
@@ -7586,16 +7600,25 @@ open class Terminal {
         return canJoinImplicitRows(upper: row - 1, lower: row, in: buffer)
     }
 
-    private func heuristicImplicitGroup(around row: Int, in buffer: Buffer) -> (start: Int, end: Int)?
+    private func heuristicImplicitGroup(
+        around row: Int, in buffer: Buffer, maximumRows: Int
+    ) -> (start: Int, end: Int)?
     {
         var start = row
         var end = row
+        var rowCount = 1
 
         while start > 0 && canJoinImplicitRows(upper: start - 1, lower: start, in: buffer) {
+            guard rowCount < maximumRows else { return nil }
             start -= 1
+            rowCount += 1
         }
-        while end + 1 < buffer.lines.count && canJoinImplicitRows(upper: end, lower: end + 1, in: buffer) {
+        while end + 1 < buffer.lines.count
+            && canJoinImplicitRows(upper: end, lower: end + 1, in: buffer)
+        {
+            guard rowCount < maximumRows else { return nil }
             end += 1
+            rowCount += 1
         }
 
         return (start == row && end == row) ? nil : (start, end)

@@ -131,6 +131,36 @@ final class GhosttyImplicitLinkDetectionTests: TerminalDelegate {
         }
     }
 
+    @Test func testOversizedWrappedLineIsDeclinedPromptly() {
+        let terminal = Terminal(delegate: self, options: TerminalOptions(cols: 80, rows: 24))
+        terminal.changeScrollback(20_000)
+        terminal.feed(text: String(repeating: "a", count: 500_000) + " https://example.com")
+
+        let cursor = terminal.getCursorLocation()
+        let start = ContinuousClock.now
+        let link = terminal.link(
+            at: .screen(Position(col: max(0, cursor.x - 5), row: cursor.y)),
+            mode: .explicitAndImplicit)
+        let elapsed = ContinuousClock.now - start
+
+        #expect(link == nil)
+        #expect(elapsed < .seconds(1), "implicit lookup blocked for \(elapsed)")
+    }
+
+    @Test func testExplicitLinkSurvivesOversizedWrappedLine() {
+        let terminal = Terminal(delegate: self, options: TerminalOptions(cols: 80, rows: 24))
+        terminal.changeScrollback(20_000)
+        terminal.feed(text: String(repeating: "a", count: 500_000))
+        terminal.feed(text: "\u{1b}]8;;https://example.com\u{07}link\u{1b}]8;;\u{07}")
+
+        let cursor = terminal.getCursorLocation()
+        let link = terminal.link(
+            at: .screen(Position(col: max(0, cursor.x - 2), row: cursor.y)),
+            mode: .explicitAndImplicit)
+
+        #expect(link == "https://example.com")
+    }
+
     @Test func testGhosttyStyleImplicitSpansWrappedRows() {
         let input = "https://example.com/this/is/a/wrapped/link"
         let terminal = Terminal(delegate: self, options: TerminalOptions(cols: 10, rows: 8))
