@@ -84,6 +84,24 @@ final class LinkLookupTests: TerminalDelegate {
         #expect(allValuesMatched)
     }
 
+    @Test func testExplicitLinksSurviveUInt16Capacity() throws {
+        var atoms: [TinyAtom] = []
+        for value in 0..<70_000 {
+            atoms.append(try #require(TinyAtom.lookup(value: value)))
+        }
+        #expect(atoms.last?.target as? Int == 69_999)
+        for atom in atoms {
+            atom.release()
+        }
+
+        let terminal = Terminal(delegate: self, options: TerminalOptions(cols: 20, rows: 1))
+        terminal.feed(text: "\u{1b}]8;;https://example.com\u{07}link\u{1b}]8;;\u{07}")
+
+        #expect(
+            terminal.link(at: .buffer(Position(col: 1, row: 0)), mode: .explicitOnly)
+                == "https://example.com")
+    }
+
     @Test func testTerminalOwnedPayloadIsGarbageCollected() throws {
         let terminal = Terminal(delegate: self, options: TerminalOptions(cols: 10, rows: 1))
         terminal.feed(text: "abc")

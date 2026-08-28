@@ -180,22 +180,22 @@ public struct Attribute: Equatable, Hashable {
     }
 }
 
-/// TinyAtoms are 16-bit values that can be used to represent a string as a number
+/// TinyAtoms are compact values that can be used to represent a string as a number
 /// you create them by calling TinyAtom.lookup (Any) and retrieve the
 /// value using the `target` property.   They are used to store the urls and any
 /// additional parameter information in the OSC 8 scenario or to store binary blobs
 /// for images
 ///
-/// This is kept to 16 bits for now, so that we keep the CharData to less than 15 bytes
-/// it could in theory be changed to be 24 bits without much trouble
+/// The 32-bit code keeps `CharData` at the same 24-byte stride as the former
+/// 16-bit representation while avoiding exhaustion during long-lived sessions.
 public struct TinyAtom {
-    var code: UInt16
+    var code: UInt32
     private static let lock = NSLock()
-    private static var map: [UInt16:Any] = [:]
-    private static var lastUsed: UInt16 = 0
+    private static var map: [UInt32:Any] = [:]
+    private static var lastUsed: UInt32 = 0
     static let empty = TinyAtom (code: 0)
    
-    private init(code: UInt16)
+    private init(code: UInt32)
     {
         self.code = code
     }
@@ -208,7 +208,7 @@ public struct TinyAtom {
         lock.lock()
         defer { lock.unlock() }
 
-        guard lastUsed < UInt16.max - 1 else {
+        guard lastUsed < UInt32.max - 1 else {
             return nil
         }
         lastUsed += 1
@@ -218,7 +218,7 @@ public struct TinyAtom {
         return TinyAtom (code: code)
     }
     
-    public static func release(code: UInt16) {
+    public static func release(code: UInt32) {
         release(codes: [code])
     }
 
@@ -229,7 +229,7 @@ public struct TinyAtom {
         TinyAtom.release(code: code)
     }
 
-    static func release<S: Sequence>(codes: S) where S.Element == UInt16 {
+    static func release<S: Sequence>(codes: S) where S.Element == UInt32 {
         lock.lock()
         defer { lock.unlock() }
 
@@ -281,12 +281,13 @@ public struct CharData: CustomDebugStringConvertible {
     
     // Contains a rune, or a pointer into a Grapheme Cluster
     var code: Int32
+
+    // This contains an assigned key. Keep it next to `code` so its 32-bit
+    // alignment does not add padding to every terminal cell.
+    var payload: TinyAtom
     
     ///Contains the number of columns used by the `Character` stored in this `CharData` on the screen.
     public private(set) var width: Int8
-    
-    // This contains an assigned key
-    var payload: TinyAtom
     
     // Kept in the byte that previously existed only for alignment, so OSC 133
     // semantic metadata does not increase the size of a terminal cell.

@@ -2615,7 +2615,7 @@ open class Terminal {
     }
 
     private var activeHyperlink: ActiveHyperlink? = nil
-    private var payloadCodes = Set<UInt16>()
+    private var payloadCodes = Set<UInt32>()
 
     private func resolveActiveHyperlink() -> TinyAtom? {
         guard let activeHyperlink else {
@@ -6289,7 +6289,7 @@ open class Terminal {
         }
         
         // check all atoms used in both buffers
-        var used = Set<UInt16>()
+        var used = Set<UInt32>()
         if let activeHyperlink, case .resolved(let atom) = activeHyperlink {
             used.insert(atom.code)
         }
@@ -7362,7 +7362,7 @@ open class Terminal {
         return nil
     }
 
-    private func payloadCode(at position: Position, in buffer: Buffer) -> UInt16?
+    private func payloadCode(at position: Position, in buffer: Buffer) -> UInt32?
     {
         guard position.row >= 0 && position.row < buffer.lines.count else {
             return nil
