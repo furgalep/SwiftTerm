@@ -7410,8 +7410,8 @@ open class Terminal {
     ///
     /// A program can emit an arbitrarily long logical line. Link lookup runs from
     /// mouse events, so scanning and regex-matching all retained rows would block
-    /// the UI in only the terminal containing that line. Decline implicit detection
-    /// for an oversized group; explicit OSC 8 links remain unaffected.
+    /// the UI in only the terminal containing that line. Inspect a bounded slice
+    /// around the pointer; explicit OSC 8 links remain unaffected.
     private static let maximumImplicitLinkRows = 8
 
     // Ghostty-style URL/path pattern adapted for ICU regex.
@@ -7513,16 +7513,25 @@ open class Terminal {
         }
 
         var startRow = targetRow
-        var groupRowCount = 1
-        while startRow > 0 && buffer.lines[startRow].isWrapped {
-            guard groupRowCount < Self.maximumImplicitLinkRows else { return nil }
-            startRow -= 1
-            groupRowCount += 1
-        }
         var endRow = targetRow
-        while endRow + 1 < buffer.lines.count && buffer.lines[endRow + 1].isWrapped {
-            guard groupRowCount < Self.maximumImplicitLinkRows else { return nil }
-            endRow += 1
+        var groupRowCount = 1
+        while groupRowCount < Self.maximumImplicitLinkRows {
+            let canExtendBackward = startRow > 0 && buffer.lines[startRow].isWrapped
+            let canExtendForward =
+                endRow + 1 < buffer.lines.count && buffer.lines[endRow + 1].isWrapped
+            guard canExtendBackward || canExtendForward else { break }
+
+            // Keep the bounded slice around the row under the pointer. If one side
+            // reaches the logical-line boundary, spend the remaining budget on the
+            // other side. This still finds nearby links in an enormous wrapped line
+            // without ever walking or matching the whole line.
+            if canExtendBackward
+                && (!canExtendForward || targetRow - startRow <= endRow - targetRow)
+            {
+                startRow -= 1
+            } else {
+                endRow += 1
+            }
             groupRowCount += 1
         }
         if startRow == targetRow && endRow == targetRow,
@@ -7608,16 +7617,19 @@ open class Terminal {
         var end = row
         var rowCount = 1
 
-        while start > 0 && canJoinImplicitRows(upper: start - 1, lower: start, in: buffer) {
-            guard rowCount < maximumRows else { return nil }
-            start -= 1
-            rowCount += 1
-        }
-        while end + 1 < buffer.lines.count
-            && canJoinImplicitRows(upper: end, lower: end + 1, in: buffer)
-        {
-            guard rowCount < maximumRows else { return nil }
-            end += 1
+        while rowCount < maximumRows {
+            let canExtendBackward =
+                start > 0 && canJoinImplicitRows(upper: start - 1, lower: start, in: buffer)
+            let canExtendForward =
+                end + 1 < buffer.lines.count
+                && canJoinImplicitRows(upper: end, lower: end + 1, in: buffer)
+            guard canExtendBackward || canExtendForward else { break }
+
+            if canExtendBackward && (!canExtendForward || row - start <= end - row) {
+                start -= 1
+            } else {
+                end += 1
+            }
             rowCount += 1
         }
 

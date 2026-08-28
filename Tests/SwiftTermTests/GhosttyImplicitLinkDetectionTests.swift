@@ -131,7 +131,7 @@ final class GhosttyImplicitLinkDetectionTests: TerminalDelegate {
         }
     }
 
-    @Test func testOversizedWrappedLineIsDeclinedPromptly() {
+    @Test func testLinkNearPointerSurvivesOversizedWrappedLine() {
         let terminal = Terminal(delegate: self, options: TerminalOptions(cols: 80, rows: 24))
         terminal.changeScrollback(20_000)
         terminal.feed(text: String(repeating: "a", count: 500_000) + " https://example.com")
@@ -143,7 +143,25 @@ final class GhosttyImplicitLinkDetectionTests: TerminalDelegate {
             mode: .explicitAndImplicit)
         let elapsed = ContinuousClock.now - start
 
-        #expect(link == nil)
+        #expect(link == "https://example.com")
+        #expect(elapsed < .seconds(1), "implicit lookup blocked for \(elapsed)")
+    }
+
+    @Test func testLinkInMiddleOfOversizedWrappedLineIsDetectedPromptly() {
+        let prefix = String(repeating: "a", count: 250_000) + " "
+        let input = prefix + "https://example.com " + String(repeating: "b", count: 250_000)
+        let terminal = Terminal(delegate: self, options: TerminalOptions(cols: 80, rows: 24))
+        terminal.changeScrollback(20_000)
+        terminal.feed(text: input)
+
+        let hitOffset = prefix.count + 8
+        let start = ContinuousClock.now
+        let link = terminal.link(
+            at: .buffer(Position(col: hitOffset % 80, row: hitOffset / 80)),
+            mode: .explicitAndImplicit)
+        let elapsed = ContinuousClock.now - start
+
+        #expect(link == "https://example.com")
         #expect(elapsed < .seconds(1), "implicit lookup blocked for \(elapsed)")
     }
 
